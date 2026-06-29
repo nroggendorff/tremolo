@@ -59,8 +59,6 @@ class Trainer:
             for batch in self.dataloader:
                 loss = self.training_step(batch)
                 progress.set_postfix(loss=loss)
-                if self.global_step % self.config.log_every_n_steps == 0:
-                    progress.write(f"step {self.global_step} loss {loss:.4f}")
                 if (
                     self.global_step % self.config.save_every_n_steps == 0
                     and self.global_step > 0

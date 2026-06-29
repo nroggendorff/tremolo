@@ -5,16 +5,16 @@ import os
 
 @dataclasses.dataclass
 class DegradationConfig:
-    dropout_max_fraction: float = 0.1
-    bitcrush_bit_depth_range: tuple = (3.0, 8.0)
-    saturation_drive_range: tuple = (2.0, 10.0)
-    noise_snr_db_range: tuple = (0.0, 20.0)
-    lowpass_cutoff_hz_range: tuple = (800.0, 4000.0)
-    compression_threshold_db_range: tuple = (-35.0, -15.0)
-    compression_ratio_range: tuple = (3.0, 10.0)
-    resample_factor_range: tuple = (0.15, 0.5)
-    glitch_max_events: int = 5
-    glitch_max_duration_seconds: float = 0.05
+    dropout_max_fraction: float = 0.08
+    bitcrush_bit_depth_range: tuple = (4.0, 8.0)
+    saturation_drive_range: tuple = (2.0, 8.0)
+    noise_snr_db_range: tuple = (5.0, 25.0)
+    lowpass_cutoff_hz_range: tuple = (1000.0, 5000.0)
+    compression_threshold_db_range: tuple = (-30.0, -18.0)
+    compression_ratio_range: tuple = (2.5, 8.0)
+    resample_factor_range: tuple = (0.2, 0.5)
+    glitch_max_events: int = 3
+    glitch_max_duration_seconds: float = 0.04
 
 
 @dataclasses.dataclass
@@ -32,23 +32,22 @@ class Config:
     num_train_timesteps: int = 1000
     degradation_schedule: str = "linear"
 
-    base_channels: int = 64
-    channel_multipliers: tuple = (1, 2, 4, 8)
+    base_channels: int = 48
+    channel_multipliers: tuple = (1, 2, 3, 4)
     layers_per_block: int = 2
 
-    batch_size: int = 8
+    batch_size: int = 4
     num_workers: int = 4
     learning_rate: float = 1e-4
     weight_decay: float = 0.0
     num_epochs: int = 100
     max_train_steps: int = -1
-    gradient_accumulation_steps: int = 1
+    gradient_accumulation_steps: int = 4
     mixed_precision: str = "fp16"
 
     seed: int = 42
     output_dir: str = os.environ.get("SM_MODEL_DIR", "/opt/ml/model")
     save_every_n_steps: int = 1000
-    log_every_n_steps: int = 50
 
     degradation: DegradationConfig = dataclasses.field(
         default_factory=DegradationConfig

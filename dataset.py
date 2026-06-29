@@ -61,32 +61,51 @@ def build_dataset(config):
     return with_crop_transform(datasets.Dataset.from_list(records), config)
 
 
-def load_audio(path, sample_rate, mono):
-    array, native_sample_rate = sf.read(path, always_2d=True)
-    array = array.T.mean(axis=0) if mono else array.T[0]
-    if native_sample_rate != sample_rate:
-        array = signal.resample(
-            array, int(len(array) * sample_rate / native_sample_rate)
+def load_audio_efficient(path, target_sample_rate, segment_seconds, mono, rng):
+    info = sf.info(path)
+    native_sample_rate = info.samplerate
+    total_frames = info.frames
+
+    base_length = int(segment_seconds * target_sample_rate)
+
+    align = 16
+    target_length = (base_length // align) * align
+
+    required_frames = int(segment_seconds * native_sample_rate)
+
+    if total_frames > required_frames:
+        start_frame = rng.integers(0, total_frames - required_frames + 1)
+        array, _ = sf.read(
+            path, start=start_frame, frames=required_frames, always_2d=True
         )
+    else:
+        array, _ = sf.read(path, always_2d=True)
+
+    array = array.T.mean(axis=0) if mono else array.T[0]
+
+    if native_sample_rate != target_sample_rate:
+        array = signal.resample(array, target_length)
+
+    if len(array) < target_length:
+        array = np.pad(array, (0, target_length - len(array)))
+    else:
+        array = array[:target_length]
+
     return array.astype(np.float32)
 
 
-def crop_or_pad(array, num_samples, rng):
-    if len(array) >= num_samples:
-        start = rng.integers(0, len(array) - num_samples + 1)
-        return array[start : start + num_samples]
-    return np.pad(array, (0, num_samples - len(array)))
-
-
 def with_crop_transform(dataset, config):
-    num_samples = int(config.segment_seconds * config.sample_rate)
     rng = np.random.default_rng(config.seed)
 
     def transform(batch):
         return {
             "clean": [
-                crop_or_pad(
-                    load_audio(path, config.sample_rate, config.mono), num_samples, rng
+                load_audio_efficient(
+                    path,
+                    config.sample_rate,
+                    config.segment_seconds,
+                    config.mono,
+                    rng,
                 )
                 for path in batch["audio"]
             ]

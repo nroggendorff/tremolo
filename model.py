@@ -17,13 +17,9 @@ class ModelConfig:
 
 def build_block_types(num_levels):
     down = (
-        ["DownBlock1DNoSkip"]
-        + ["DownBlock1D"] * max(num_levels - 2, 0)
-        + ["AttnDownBlock1D"]
+        ["DownBlock1D"] + ["DownBlock1D"] * max(num_levels - 2, 0) + ["AttnDownBlock1D"]
     )
-    up = (
-        ["AttnUpBlock1D"] + ["UpBlock1D"] * max(num_levels - 2, 0) + ["UpBlock1DNoSkip"]
-    )
+    up = ["AttnUpBlock1D"] + ["UpBlock1D"] * max(num_levels - 2, 0) + ["UpBlock1D"]
     return tuple(down[:num_levels]), tuple(up[:num_levels])
 
 
