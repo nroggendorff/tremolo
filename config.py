@@ -25,18 +25,38 @@ class Config:
     composers: tuple = ()
     sections: tuple = ()
 
+    vae_encoder_hidden_size: int = 64
+    vae_downsampling_ratios: tuple = (2, 4, 4, 8)
+    vae_channel_multiples: tuple = (1, 2, 4, 8)
+    vae_decoder_channels: int = 64
+    vae_latent_channels: int = 32
+    vae_dtype: str = "fp32"
+
+    vae_learning_rate: float = 3e-4
+    vae_num_epochs: int = 100
+    vae_max_train_steps: int = -1
+    vae_l1_weight: float = 1.0
+    vae_stft_weight: float = 1.0
+    vae_stft_fft_sizes: tuple = (512, 1024, 2048)
+    vae_kl_weight: float = 1e-5
+
     sample_rate: int = 22050
-    segment_seconds: float = 4.0
     mono: bool = True
+
+    min_clip_seconds: float = 1.0
+    max_clip_seconds: float = 30.0
+    silence_threshold_db: float = -50.0
+    silence_min_duration_seconds: float = 0.5
 
     num_train_timesteps: int = 1000
     degradation_schedule: str = "linear"
 
-    base_channels: int = 32
-    channel_multipliers: tuple = (1, 2, 3, 4)
+    unet_base_channels: int = 128
+    unet_channel_multipliers: tuple = (1, 2, 4)
     layers_per_block: int = 2
 
-    batch_size: int = 2
+    batch_size: int = 8
+    length_grouped_batches: bool = True
     num_workers: int = 4
     learning_rate: float = 1e-4
     weight_decay: float = 0.01
@@ -48,6 +68,11 @@ class Config:
     seed: int = 42
     output_dir: str = os.environ.get("SM_MODEL_DIR", "/opt/ml/model")
     save_every_n_steps: int = 1000
+
+    test_input_path: str = "test.flac"
+    test_output_dir: str = "test_outputs"
+    test_checkpoint_name: str = "final"
+    num_inference_steps: int = 80
 
     degradation: DegradationConfig = dataclasses.field(
         default_factory=DegradationConfig
