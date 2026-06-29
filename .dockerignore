@@ -1,0 +1,9 @@
+.git/
+.venv/
+.dockerignore
+.gitattributes
+.gitignore
+Dockerfile
+LICENSE
+pyproject.toml
+README.md
