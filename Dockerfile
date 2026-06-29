@@ -6,6 +6,7 @@ WORKDIR /app/
 
 RUN pip install --no-cache-dir diffusers datasets soundfile scipy numpy safetensors tqdm
 
-COPY . .
+COPY TheSpheresDataset-Multichannel TheSpheresDataset-Multichannel
+COPY --exclude=TheSpheresDataset-Multichannel . .
 
 CMD ["python", "train.py"]
