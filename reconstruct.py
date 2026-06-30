@@ -33,8 +33,8 @@ def to_vae_channels(audio, channels):
 
 
 def make_degrade_fn(model, degrade, sample_rate, rng, device):
-    def degrade_fn(latent_clean_estimate, strength):
-        audio = model.decode(latent_clean_estimate).float().cpu().numpy()
+    def degrade_at(audio, strength, state):
+        rng.bit_generator.state = state
         degraded = np.stack(
             [
                 np.stack(
@@ -47,6 +47,13 @@ def make_degrade_fn(model, degrade, sample_rate, rng, device):
             ]
         )
         return model.encode(torch.from_numpy(degraded).float().to(device))
+
+    def degrade_fn(latent_clean_estimate, strength_now, strength_prev):
+        audio = model.decode(latent_clean_estimate).float().cpu().numpy()
+        state = rng.bit_generator.state
+        return degrade_at(audio, strength_now, state), degrade_at(
+            audio, strength_prev, state
+        )
 
     return degrade_fn
 

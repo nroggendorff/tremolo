@@ -22,11 +22,10 @@ class DegradationScheduler:
     def step(self, predicted_clean, timestep, prev_timestep, sample, degrade_fn):
         strength_now = self.strength(timestep).item()
         strength_prev = self.strength(prev_timestep).item()
-        return (
-            sample
-            - degrade_fn(predicted_clean, strength_now)
-            + degrade_fn(predicted_clean, strength_prev)
+        degraded_now, degraded_prev = degrade_fn(
+            predicted_clean, strength_now, strength_prev
         )
+        return sample - degraded_now + degraded_prev
 
 
 def build_noise_scheduler(config):
