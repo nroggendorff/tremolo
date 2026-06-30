@@ -1,11 +1,10 @@
 import os
 
 import torch
-from torch.utils.data import DataLoader
 from tqdm.auto import tqdm
 
 import vae_model
-from training import LengthGroupedBatchSampler, collate_clean_batch
+from collation import build_dataloader
 
 
 def time_mask(lengths, max_length, device):
@@ -41,27 +40,7 @@ class VAETrainer:
         self.config = config
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.vae.to(self.device)
-
-        if config.length_grouped_batches:
-            sampler = LengthGroupedBatchSampler(
-                dataset.segment_lengths, config.batch_size, seed=config.seed
-            )
-            self.dataloader = DataLoader(
-                dataset,
-                batch_sampler=sampler,
-                num_workers=config.num_workers,
-                collate_fn=collate_clean_batch,
-            )
-        else:
-            self.dataloader = DataLoader(
-                dataset,
-                batch_size=config.batch_size,
-                shuffle=True,
-                num_workers=config.num_workers,
-                collate_fn=collate_clean_batch,
-                drop_last=True,
-            )
-
+        self.dataloader = build_dataloader(dataset, config)
         self.optimizer = torch.optim.AdamW(
             self.vae.parameters(), lr=config.vae_learning_rate
         )

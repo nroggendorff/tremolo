@@ -58,7 +58,12 @@ def build_dataset(config):
         {**record, "metadata": json.dumps(find_metadata(record["audio"], config) or {})}
         for record in records
     ]
-    return with_crop_transform(datasets.Dataset.from_list(records), config)
+
+    hf_dataset = datasets.Dataset.from_list(records)
+
+    hf_dataset.segment_lengths = [sf.info(record["audio"]).frames for record in records]
+
+    return with_crop_transform(hf_dataset, config)
 
 
 def load_audio_efficient(path, target_sample_rate, segment_seconds, mono, rng):
@@ -68,7 +73,7 @@ def load_audio_efficient(path, target_sample_rate, segment_seconds, mono, rng):
 
     base_length = int(segment_seconds * target_sample_rate)
 
-    align = 16
+    align = 2048
     target_length = (base_length // align) * align
 
     required_frames = int(segment_seconds * native_sample_rate)
@@ -81,15 +86,19 @@ def load_audio_efficient(path, target_sample_rate, segment_seconds, mono, rng):
     else:
         array, _ = sf.read(path, always_2d=True)
 
-    array = array.T.mean(axis=0) if mono else array.T[0]
+    if mono:
+        array = array.T.mean(axis=0, keepdims=True)
+    else:
+        array = array.T
 
     if native_sample_rate != target_sample_rate:
-        array = signal.resample(array, target_length)
+        array = signal.resample(array, target_length, axis=-1)
 
-    if len(array) < target_length:
-        array = np.pad(array, (0, target_length - len(array)))
+    if array.shape[-1] < target_length:
+        padding_amount = target_length - array.shape[-1]
+        array = np.pad(array, ((0, 0), (0, padding_amount)))
     else:
-        array = array[:target_length]
+        array = array[:, :target_length]
 
     return array.astype(np.float32)
 
@@ -103,7 +112,7 @@ def with_crop_transform(dataset, config):
                 load_audio_efficient(
                     path,
                     config.sample_rate,
-                    config.segment_seconds,
+                    config.max_clip_seconds,
                     config.mono,
                     rng,
                 )

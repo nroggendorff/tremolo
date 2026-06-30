@@ -44,7 +44,7 @@ class Config:
     mono: bool = True
 
     min_clip_seconds: float = 1.0
-    max_clip_seconds: float = 30.0
+    max_clip_seconds: float = 10.0
     silence_threshold_db: float = -50.0
     silence_min_duration_seconds: float = 0.5
 
@@ -57,7 +57,7 @@ class Config:
 
     batch_size: int = 8
     length_grouped_batches: bool = True
-    num_workers: int = 4
+    num_workers: int = 2
     learning_rate: float = 1e-4
     weight_decay: float = 0.01
     num_epochs: int = 100
