@@ -97,7 +97,19 @@ def main():
     degrade = DegradationPipeline(config.degradation)
 
     audio = load_audio(config.test_input_path, model.vae_sample_rate, config.mono)
+
+    original_length = audio.shape[-1]
+    align = 2048
+    if original_length % align != 0:
+        pad_amount = align - (original_length % align)
+        audio = np.pad(audio, ((0, 0), (0, pad_amount)), mode="constant")
+    else:
+        pad_amount = 0
+
     reconstructed = reconstruct(model, scheduler, degrade, audio, config, device)
+
+    if pad_amount > 0:
+        reconstructed = reconstructed[..., :original_length]
 
     save_audio(
         os.path.join(config.test_output_dir, "reconstructed.wav"),

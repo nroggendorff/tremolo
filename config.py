@@ -55,7 +55,7 @@ class Config:
     unet_channel_multipliers: tuple = (1, 2, 4)
     layers_per_block: int = 2
 
-    batch_size: int = 8
+    batch_size: int = 2
     length_grouped_batches: bool = True
     num_workers: int = 2
     learning_rate: float = 1e-4

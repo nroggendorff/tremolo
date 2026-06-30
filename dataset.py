@@ -73,7 +73,7 @@ def load_audio_efficient(path, target_sample_rate, segment_seconds, mono, rng):
 
     base_length = int(segment_seconds * target_sample_rate)
 
-    align = 2048
+    align = 8192
     target_length = (base_length // align) * align
 
     required_frames = int(segment_seconds * native_sample_rate)
