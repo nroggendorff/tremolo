@@ -4,14 +4,17 @@ from torch.utils.data import DataLoader, Sampler
 
 
 def collate_clean_batch(batch):
-    lengths = [example["clean"].shape[-1] for example in batch]
     channels = batch[0]["clean"].shape[0]
-    padded = np.zeros((len(batch), channels, max(lengths)), dtype=np.float32)
+    max_length = max(example["clean"].shape[-1] for example in batch)
+    padded = np.zeros((len(batch), channels, max_length), dtype=np.float32)
     for i, example in enumerate(batch):
-        padded[i, :, : lengths[i]] = example["clean"]
+        clean = example["clean"]
+        padded[i, :, : clean.shape[-1]] = clean
     return {
         "clean": torch.from_numpy(padded),
-        "lengths": torch.tensor(lengths, dtype=torch.long),
+        "lengths": torch.tensor(
+            [example["length"] for example in batch], dtype=torch.long
+        ),
     }
 
 

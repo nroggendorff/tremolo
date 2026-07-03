@@ -94,30 +94,34 @@ def load_audio_efficient(path, target_sample_rate, segment_seconds, mono, rng):
     if native_sample_rate != target_sample_rate:
         array = signal.resample(array, target_length, axis=-1)
 
+    valid_length = min(array.shape[-1], target_length)
+
     if array.shape[-1] < target_length:
         padding_amount = target_length - array.shape[-1]
         array = np.pad(array, ((0, 0), (0, padding_amount)))
     else:
         array = array[:, :target_length]
 
-    return array.astype(np.float32)
+    return array.astype(np.float32), valid_length
 
 
 def with_crop_transform(dataset, config):
     rng = np.random.default_rng(config.seed)
 
     def transform(batch):
+        loaded = [
+            load_audio_efficient(
+                path,
+                config.sample_rate,
+                config.max_clip_seconds,
+                config.mono,
+                rng,
+            )
+            for path in batch["audio"]
+        ]
         return {
-            "clean": [
-                load_audio_efficient(
-                    path,
-                    config.sample_rate,
-                    config.max_clip_seconds,
-                    config.mono,
-                    rng,
-                )
-                for path in batch["audio"]
-            ]
+            "clean": [array for array, _ in loaded],
+            "length": [length for _, length in loaded],
         }
 
     return dataset.with_transform(transform)

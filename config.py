@@ -31,16 +31,20 @@ class Config:
     vae_decoder_channels: int = 64
     vae_latent_channels: int = 32
     vae_dtype: str = "fp32"
+    vae_pretrained_repo: str = "nroggendorff/blech"
+    vae_pretrained_subfolder: str = ""
 
-    vae_learning_rate: float = 3e-4
-    vae_num_epochs: int = 100
-    vae_max_train_steps: int = -1
+    vae_learning_rate: float = 1e-5
+    vae_num_epochs: int = 300
+    vae_max_train_steps: int = 250
     vae_l1_weight: float = 1.0
     vae_stft_weight: float = 1.0
     vae_stft_fft_sizes: tuple = (512, 1024, 2048)
     vae_kl_weight: float = 1e-5
+    vae_deterministic_warmup_fraction: float = 0.1
+    vae_kl_warmup_fraction: float = 0.05
 
-    sample_rate: int = 22050
+    sample_rate: int = 44100
     mono: bool = True
 
     min_clip_seconds: float = 1.0
@@ -60,19 +64,23 @@ class Config:
     num_workers: int = 2
     learning_rate: float = 1e-4
     weight_decay: float = 0.01
-    num_epochs: int = 100
-    max_train_steps: int = -1
+    num_epochs: int = 1000
+    max_train_steps: int = 250
     gradient_accumulation_steps: int = 4
     mixed_precision: str = "fp16"
 
     seed: int = 42
     output_dir: str = os.environ.get("SM_MODEL_DIR", "/opt/ml/model")
-    save_every_n_steps: int = 1000
+    save_every_n_steps: int = 200
+    val_fraction: float = 0.1
+    eval_every_n_steps: int = 200
+    early_stopping_patience: int = 5
 
     test_input_path: str = "test.flac"
     test_output_dir: str = "test_outputs"
     test_checkpoint_name: str = "final"
     num_inference_steps: int = 80
+    reconstruction_start_strength: float = 1.0
 
     degradation: DegradationConfig = dataclasses.field(
         default_factory=DegradationConfig

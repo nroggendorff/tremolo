@@ -14,6 +14,15 @@ def vae_checkpoint_dir(config):
 
 
 def build_vae(config):
+    if config.vae_pretrained_repo:
+        return AutoencoderOobleck.from_pretrained(
+            config.vae_pretrained_repo,
+            **(
+                {"subfolder": config.vae_pretrained_subfolder}
+                if config.vae_pretrained_subfolder
+                else {}
+            ),
+        )
     return AutoencoderOobleck(
         encoder_hidden_size=config.vae_encoder_hidden_size,
         downsampling_ratios=list(config.vae_downsampling_ratios),

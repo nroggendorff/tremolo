@@ -57,19 +57,16 @@ class VAETrainer:
     def train(self):
         checkpoint_dir = vae_model.vae_checkpoint_dir(self.config)
         os.makedirs(checkpoint_dir, exist_ok=True)
-        steps_per_epoch = (
-            len(self.dataloader) // self.config.gradient_accumulation_steps
-        )
         total_steps = (
-            self.config.vae_max_train_steps
+            self.config.vae_max_train_steps * self.config.gradient_accumulation_steps
             if self.config.vae_max_train_steps > 0
-            else steps_per_epoch * self.config.vae_num_epochs
+            else len(self.dataloader) * self.config.vae_num_epochs
         )
         progress = tqdm(total=total_steps, desc="vae pretraining")
         for _ in range(self.config.vae_num_epochs):
             for batch in self.dataloader:
-                loss = self.training_step(batch)
-                progress.set_postfix(loss=loss)
+                loss, posterior_std = self.training_step(batch, total_steps)
+                progress.set_postfix(loss=loss, posterior_std=posterior_std)
                 self.global_step += 1
                 progress.update(1)
                 if self.global_step >= total_steps:
@@ -78,16 +75,34 @@ class VAETrainer:
                 break
         vae_model.save_vae(self.vae, checkpoint_dir)
 
-    def training_step(self, batch):
+    def training_step(self, batch, total_steps):
         clean = batch["clean"].to(self.device)
         lengths = batch["lengths"].to(self.device)
         mask = time_mask(lengths, clean.shape[-1], self.device)
+        deterministic = self.global_step < int(
+            total_steps * self.config.vae_deterministic_warmup_fraction
+        )
+        kl_weight = (
+            0.0
+            if deterministic
+            else self.config.vae_kl_weight
+            * min(
+                (
+                    self.global_step
+                    - int(total_steps * self.config.vae_deterministic_warmup_fraction)
+                )
+                / max(int(total_steps * self.config.vae_kl_warmup_fraction), 1),
+                1.0,
+            )
+        )
 
         with torch.autocast(
             device_type=self.device.type, dtype=self.amp_dtype, enabled=self.use_amp
         ):
             posterior = self.vae.encode(clean).latent_dist
-            reconstruction = self.vae.decode(posterior.sample()).sample
+            reconstruction = self.vae.decode(
+                posterior.mode() if deterministic else posterior.sample()
+            ).sample
 
             l1 = (reconstruction - clean).abs() * mask
             l1_loss = l1.sum() / (mask.sum() * clean.shape[1])
@@ -99,7 +114,7 @@ class VAETrainer:
             loss = (
                 self.config.vae_l1_weight * l1_loss
                 + self.config.vae_stft_weight * stft_loss
-                + self.config.vae_kl_weight * kl_loss
+                + kl_weight * kl_loss
             ) / self.config.gradient_accumulation_steps
 
         self.scaler.scale(loss).backward()
@@ -107,4 +122,7 @@ class VAETrainer:
             self.scaler.step(self.optimizer)
             self.scaler.update()
             self.optimizer.zero_grad()
-        return loss.item() * self.config.gradient_accumulation_steps
+        return (
+            loss.item() * self.config.gradient_accumulation_steps,
+            posterior.std.mean().item(),
+        )

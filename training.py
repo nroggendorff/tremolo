@@ -45,13 +45,10 @@ class Trainer:
 
     def train(self):
         os.makedirs(self.config.output_dir, exist_ok=True)
-        steps_per_epoch = (
-            len(self.dataloader) // self.config.gradient_accumulation_steps
-        )
         total_steps = (
-            self.config.max_train_steps
+            self.config.max_train_steps * self.config.gradient_accumulation_steps
             if self.config.max_train_steps > 0
-            else steps_per_epoch * self.config.num_epochs
+            else len(self.dataloader) * self.config.num_epochs
         )
         progress = tqdm(total=total_steps, desc="training")
         for _ in range(self.config.num_epochs):
