@@ -6,6 +6,8 @@ import datasets
 import numpy as np
 import soundfile as sf
 from scipy import signal
+import torch
+from torch.utils.data import get_worker_info
 
 
 def discover_flac_files(config):
@@ -50,7 +52,9 @@ def find_metadata(path, config):
     return None
 
 
-def build_dataset(config):
+def build_dataset(
+    config, sample_rate, audio_channels, alignment, degrade, noise_scheduler
+):
     records = discover_flac_files(config)
     if not records:
         raise FileNotFoundError(f"No flac files found under {config.data_dir}")
@@ -59,22 +63,42 @@ def build_dataset(config):
         for record in records
     ]
 
-    hf_dataset = datasets.Dataset.from_list(records)
+    return with_crop_transform(
+        datasets.Dataset.from_list(records),
+        config,
+        sample_rate,
+        audio_channels,
+        alignment,
+        degrade,
+        noise_scheduler,
+    )
 
-    hf_dataset.segment_lengths = [sf.info(record["audio"]).frames for record in records]
 
-    return with_crop_transform(hf_dataset, config)
+def reduce_channels(array, audio_channels):
+    if array.shape[0] == audio_channels:
+        return array
+    return array.mean(axis=0, keepdims=True)
 
 
-def load_audio_efficient(path, target_sample_rate, segment_seconds, mono, rng):
+def tile_channels(array, audio_channels):
+    if array.shape[0] == audio_channels:
+        return array
+    return np.repeat(array, audio_channels, axis=0)
+
+
+def match_channels(array, audio_channels):
+    return tile_channels(reduce_channels(array, audio_channels), audio_channels)
+
+
+def load_audio_efficient(
+    path, target_sample_rate, segment_seconds, audio_channels, alignment, rng
+):
     info = sf.info(path)
     native_sample_rate = info.samplerate
     total_frames = info.frames
 
     base_length = int(segment_seconds * target_sample_rate)
-
-    align = 8192
-    target_length = (base_length // align) * align
+    target_length = max((base_length // alignment) * alignment, alignment)
 
     required_frames = int(segment_seconds * native_sample_rate)
 
@@ -86,42 +110,63 @@ def load_audio_efficient(path, target_sample_rate, segment_seconds, mono, rng):
     else:
         array, _ = sf.read(path, always_2d=True)
 
-    if mono:
-        array = array.T.mean(axis=0, keepdims=True)
-    else:
-        array = array.T
+    array = reduce_channels(array.T, audio_channels)
 
     if native_sample_rate != target_sample_rate:
-        array = signal.resample(array, target_length, axis=-1)
+        array = signal.resample_poly(
+            array, target_sample_rate, native_sample_rate, axis=-1
+        )
 
     valid_length = min(array.shape[-1], target_length)
 
     if array.shape[-1] < target_length:
-        padding_amount = target_length - array.shape[-1]
-        array = np.pad(array, ((0, 0), (0, padding_amount)))
+        array = np.pad(array, ((0, 0), (0, target_length - array.shape[-1])))
     else:
         array = array[:, :target_length]
 
     return array.astype(np.float32), valid_length
 
 
-def with_crop_transform(dataset, config):
-    rng = np.random.default_rng(config.seed)
+def with_crop_transform(
+    dataset, config, sample_rate, audio_channels, alignment, degrade, noise_scheduler
+):
+    rngs = {}
+
+    def worker_rng():
+        info = get_worker_info()
+        worker_id = 0 if info is None else info.id + 1
+        if worker_id not in rngs:
+            rngs[worker_id] = np.random.default_rng([config.seed, worker_id])
+        return rngs[worker_id]
 
     def transform(batch):
-        loaded = [
-            load_audio_efficient(
+        rng = worker_rng()
+        clean, degraded, lengths, timesteps = [], [], [], []
+        for path in batch["audio"]:
+            array, valid = load_audio_efficient(
                 path,
-                config.sample_rate,
+                sample_rate,
                 config.max_clip_seconds,
-                config.mono,
+                audio_channels,
+                alignment,
                 rng,
             )
-            for path in batch["audio"]
-        ]
+            timestep = int(rng.integers(0, config.num_train_timesteps))
+            strength = float(noise_scheduler.strength(torch.tensor(timestep)))
+            damaged = np.zeros_like(array)
+            for channel in range(array.shape[0]):
+                damaged[channel, :valid] = degrade(
+                    array[channel, :valid], sample_rate, strength, rng
+                )
+            clean.append(tile_channels(array, audio_channels))
+            degraded.append(tile_channels(damaged, audio_channels))
+            lengths.append(valid)
+            timesteps.append(timestep)
         return {
-            "clean": [array for array, _ in loaded],
-            "length": [length for _, length in loaded],
+            "clean": clean,
+            "degraded": degraded,
+            "length": lengths,
+            "timestep": timesteps,
         }
 
     return dataset.with_transform(transform)

@@ -13,14 +13,17 @@ import vae_model
 class ModelConfig:
     base_channels: int = 128
     channel_multipliers: tuple = (1, 2, 4)
-    layers_per_block: int = 2
 
 
 def build_block_types(num_levels):
     down = (
-        ["DownBlock1D"] + ["DownBlock1D"] * max(num_levels - 2, 0) + ["AttnDownBlock1D"]
+        ["DownBlock1DNoSkip"]
+        + ["DownBlock1D"] * max(num_levels - 2, 0)
+        + ["AttnDownBlock1D"]
     )
-    up = ["AttnUpBlock1D"] + ["UpBlock1D"] * max(num_levels - 2, 0) + ["UpBlock1D"]
+    up = (
+        ["AttnUpBlock1D"] + ["UpBlock1D"] * max(num_levels - 2, 0) + ["UpBlock1DNoSkip"]
+    )
     return tuple(down[:num_levels]), tuple(up[:num_levels])
 
 
@@ -40,21 +43,23 @@ class LatentAudioDiffusionModel(torch.nn.Module):
         self.unet = UNet1DModel(
             in_channels=latent_channels,
             out_channels=latent_channels,
+            extra_in_channels=block_out_channels[0],
             block_out_channels=block_out_channels,
             down_block_types=down_block_types,
             up_block_types=up_block_types,
             mid_block_type="UNetMidBlock1D",
-            layers_per_block=model_config.layers_per_block,
             time_embedding_type="positional",
-            use_timestep_embedding=True,
+            use_timestep_embedding=False,
             flip_sin_to_cos=True,
-            act_fn="mish",
-            norm_num_groups=8,
         )
 
     @property
     def hop_length(self):
         return self.vae.hop_length
+
+    @property
+    def audio_alignment(self):
+        return self.hop_length * 2 ** len(self.model_config.channel_multipliers)
 
     @property
     def vae_sample_rate(self):
@@ -73,7 +78,7 @@ class LatentAudioDiffusionModel(torch.nn.Module):
         return self.vae.decode(latent.to(self.vae.dtype)).sample
 
     def forward(self, latent, timesteps):
-        return self.unet(latent, timesteps).sample
+        return self.unet(latent.to(self.unet.dtype), timesteps).sample
 
     def save_pretrained(self, save_directory):
         os.makedirs(save_directory, exist_ok=True)
@@ -89,10 +94,7 @@ class LatentAudioDiffusionModel(torch.nn.Module):
         model_config = ModelConfig(
             **json.loads(open(os.path.join(load_directory, "model_config.json")).read())
         )
-        model = cls(
-            model_config,
-            vae_model.load_trained_vae(config, DTYPES[config.vae_dtype]),
-        )
+        model = cls(model_config, vae_model.load_vae(config, DTYPES[config.vae_dtype]))
         model.unet.load_state_dict(
             safetensors.torch.load_file(
                 os.path.join(load_directory, "unet.safetensors")
@@ -102,12 +104,10 @@ class LatentAudioDiffusionModel(torch.nn.Module):
 
 
 def build_model(config):
-    vae = vae_model.load_trained_vae(config, DTYPES[config.vae_dtype])
     return LatentAudioDiffusionModel(
         ModelConfig(
             base_channels=config.unet_base_channels,
             channel_multipliers=config.unet_channel_multipliers,
-            layers_per_block=config.layers_per_block,
         ),
-        vae,
+        vae_model.load_vae(config, DTYPES[config.vae_dtype]),
     )
