@@ -17,8 +17,8 @@ def collate_clean_batch(batch):
         "lengths": torch.tensor(
             [example["length"] for example in batch], dtype=torch.long
         ),
-        "timesteps": torch.tensor(
-            [example["timestep"] for example in batch], dtype=torch.long
+        "strengths": torch.tensor(
+            [example["strength"] for example in batch], dtype=torch.float32
         ),
     }
 

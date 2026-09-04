@@ -5,16 +5,30 @@ import os
 
 @dataclasses.dataclass
 class DegradationConfig:
-    dropout_max_fraction: float = 0.20
-    bitcrush_bit_depth_range: tuple = (2.0, 6.0)
-    saturation_drive_range: tuple = (3.0, 12.0)
-    noise_snr_db_range: tuple = (-5.0, 15.0)
-    lowpass_cutoff_hz_range: tuple = (200.0, 3000.0)
+    noise_snr_db_range: tuple = (-28.0, 2.0)
+
+    dropout_max_seconds: float = 0.05
+    dropout_probability: float = 0.25
+
+    bitcrush_bit_depth_range: tuple = (5.0, 10.0)
+    bitcrush_probability: float = 0.35
+
+    saturation_drive_range: tuple = (1.0, 2.5)
+    saturation_probability: float = 0.35
+
+    lowpass_cutoff_hz_range: tuple = (2000.0, 16000.0)
+    lowpass_probability: float = 0.4
+
     compression_threshold_db_range: tuple = (-25.0, -5.0)
-    compression_ratio_range: tuple = (4.0, 16.0)
-    resample_factor_range: tuple = (0.05, 0.30)
-    glitch_max_events: int = 8
-    glitch_max_duration_seconds: float = 0.12
+    compression_ratio_range: tuple = (2.0, 8.0)
+    compression_probability: float = 0.35
+
+    resample_factor_range: tuple = (0.15, 0.5)
+    resample_probability: float = 0.25
+
+    glitch_max_events: int = 3
+    glitch_max_duration_seconds: float = 0.03
+    glitch_probability: float = 0.2
 
 
 @dataclasses.dataclass
@@ -46,9 +60,10 @@ class Config:
     crops_per_file: int = 16
 
     num_train_timesteps: int = 1000
-    degradation_schedule: str = "linear"
+    diffusion_schedule: str = "cosine"
 
-    max_degradation_strength: float = 0.7
+    degradation_strength_range: tuple = (0.4, 1.0)
+    conditioning_dropout: float = 0.1
 
     unet_base_channels: int = 192
     unet_channel_multipliers: tuple = (1, 2)
@@ -79,10 +94,15 @@ class Config:
     test_input_path: str = "test.flac"
     test_output_dir: str = "test_outputs"
     test_checkpoint_name: str = "final"
-    num_inference_steps: int = 1
 
-    reconstruction_start_strength: float = 1.0
+    num_inference_steps: int = 50
+    sampler_start_ratio: float = 1.0
+    sampler_eta: float = 1.0
+    guidance_scale: float = 1.0
+
     degrade_input: bool = True
+    test_degradation_strength: float = 0.7
+    test_noise_snr_db: float = -23.0
 
     degradation: DegradationConfig = dataclasses.field(
         default_factory=DegradationConfig

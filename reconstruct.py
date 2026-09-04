@@ -10,7 +10,7 @@ from augmentations import DegradationPipeline
 from config import Config
 from dataset import match_channels
 from model import LatentAudioDiffusionModel
-from scheduler import build_noise_scheduler
+from scheduler import build_diffusion_scheduler
 
 
 def load_audio(path, target_sample_rate, audio_channels):
@@ -29,48 +29,70 @@ def save_audio(path, audio, sample_rate):
     sf.write(path, np.clip(audio, -1.0, 1.0).T, sample_rate)
 
 
-def make_degrade_at(degrade, sample_rate, rng):
-    base_state = rng.bit_generator.state
-
-    def degrade_at(audio, strength):
-        rng.bit_generator.state = base_state
-        return np.stack(
-            [degrade(channel, sample_rate, strength, rng) for channel in audio]
-        )
-
-    return degrade_at
+def degrade_channels(degrade, audio, sample_rate, strength, rng):
+    return np.stack([degrade(channel, sample_rate, strength, rng) for channel in audio])
 
 
-def predict_clean(model, sample, timestep, device):
-    latent = model.encode(torch.from_numpy(sample).float().unsqueeze(0).to(device))
-    return model.decode(model(latent, timestep)).float().cpu().numpy()[0]
+def predict_velocity(model, sample, timestep, conditioning, strengths, guidance_scale):
+    if guidance_scale == 1.0:
+        return model(sample, timestep, conditioning, strengths)
+    prediction = model(
+        torch.cat([sample, sample]),
+        torch.cat([timestep, timestep]),
+        torch.cat([conditioning, torch.zeros_like(conditioning)]),
+        torch.cat([strengths, torch.full_like(strengths, -1.0)]),
+    )
+    conditional, unconditional = prediction.chunk(2)
+    return unconditional + guidance_scale * (conditional - unconditional)
 
 
 def reconstruct(model, scheduler, degrade, audio, config, device):
-    degrade_at = make_degrade_at(
-        degrade, model.vae_sample_rate, np.random.default_rng(config.seed)
-    )
-    timesteps = scheduler.sampling_timesteps(
-        config.num_inference_steps, config.reconstruction_start_strength
+    strength = config.test_degradation_strength if config.degrade_input else 0.0
+    starting_sample = (
+        degrade_channels(
+            degrade,
+            audio,
+            model.vae_sample_rate,
+            strength,
+            np.random.default_rng(config.seed),
+        )
+        if config.degrade_input
+        else audio
     )
 
-    sample = audio
-    if config.degrade_input:
-        sample = degrade_at(audio, scheduler.strength(timesteps[:1]).item())
-    starting_sample = sample
+    generator = torch.Generator(device=device).manual_seed(config.seed)
+    timesteps = scheduler.sampling_timesteps(
+        config.num_inference_steps, config.sampler_start_ratio
+    )
+    strengths = torch.full((1,), strength, device=device)
 
     with torch.no_grad():
-        for i in tqdm(range(len(timesteps)), desc="sampling"):
-            timestep = timesteps[i : i + 1].to(device)
-            prev_timestep = (
-                timesteps[i + 1 : i + 2]
-                if i + 1 < len(timesteps)
-                else torch.zeros(1, dtype=torch.long)
-            ).to(device)
-            estimate = predict_clean(model, sample, timestep, device)
-            sample = scheduler.step(estimate, prev_timestep, degrade_at)
+        conditioning = model.encode(
+            torch.from_numpy(starting_sample).float().unsqueeze(0).to(device)
+        )
+        alpha, sigma = scheduler.alpha_sigma(timesteps[:1].to(device))
+        sample = alpha.to(device) * conditioning + sigma.to(device) * torch.randn(
+            conditioning.shape, generator=generator, device=device
+        )
 
-    return estimate, starting_sample
+        for i in tqdm(range(len(timesteps) - 1), desc="sampling"):
+            timestep = timesteps[i : i + 1].to(device)
+            prev_timestep = timesteps[i + 1 : i + 2].to(device)
+            velocity = predict_velocity(
+                model, sample, timestep, conditioning, strengths, config.guidance_scale
+            )
+            sample = scheduler.step(
+                sample,
+                velocity.float(),
+                timestep,
+                prev_timestep,
+                config.sampler_eta,
+                generator,
+            )
+
+        restored = model.decode(sample).float().cpu().numpy()[0]
+
+    return restored, starting_sample
 
 
 def main():
@@ -84,8 +106,8 @@ def main():
     model.to(device)
     model.eval()
 
-    scheduler = build_noise_scheduler(config)
-    degrade = DegradationPipeline(config.degradation)
+    scheduler = build_diffusion_scheduler(config)
+    degrade = DegradationPipeline(config.degradation, config.test_noise_snr_db)
 
     audio = load_audio(
         config.test_input_path, model.vae_sample_rate, model.vae_audio_channels

@@ -6,12 +6,15 @@ def blend(audio, effect, strength):
     return (audio + (effect - audio) * strength).astype(np.float32)
 
 
-def apply_dropout(audio, rng, strength, max_fraction):
-    max_length = max(int(max_fraction * len(audio)), 1)
-    start = rng.integers(0, max(len(audio) - max_length, 1))
-    length = int(max_length * strength)
-    if length <= 0:
+def rolls(rng, probability):
+    return probability >= 1.0 or rng.random() < probability
+
+
+def apply_dropout(audio, rng, strength, sample_rate, max_seconds):
+    length = int(max_seconds * sample_rate * strength)
+    if length <= 0 or length >= len(audio):
         return audio
+    start = rng.integers(0, len(audio) - length)
     audio = audio.copy()
     audio[start : start + length] = 0.0
     return audio
@@ -24,13 +27,13 @@ def apply_bitcrush(audio, rng, strength, bit_depth_range):
 
 def apply_saturation(audio, rng, strength, drive_range):
     drive = np.float32(rng.uniform(*drive_range))
-    return blend(audio, np.tanh(audio * drive) / np.tanh(drive), strength)
+    peak = np.float32(np.abs(audio).max()) + np.float32(1e-6)
+    shaped = np.tanh(audio / peak * drive) / np.tanh(drive) * peak
+    return blend(audio, shaped, strength)
 
 
-def apply_noise(audio, rng, strength, snr_db_range):
-    snr_db = rng.uniform(*snr_db_range)
-    signal_power = float(np.mean(audio**2, dtype=np.float64)) + 1e-12
-    amplitude = np.float32(np.sqrt(signal_power / 10 ** (snr_db / 10)) * strength)
+def apply_noise(audio, rng, strength, snr_db, reference_power):
+    amplitude = np.float32(np.sqrt(reference_power / 10 ** (snr_db / 10)) * strength)
     return audio + rng.standard_normal(audio.shape, dtype=np.float32) * amplitude
 
 
@@ -76,34 +79,53 @@ def apply_glitch(audio, rng, strength, sample_rate, max_events, max_duration_sec
 
 
 class DegradationPipeline:
-    def __init__(self, config):
+    def __init__(self, config, noise_snr_db=None):
         self.config = config
+        self.noise_snr_db = noise_snr_db
+
+    def draw_noise_snr_db(self, rng):
+        if self.noise_snr_db is not None:
+            return self.noise_snr_db
+        return rng.uniform(*self.config.noise_snr_db_range)
 
     def __call__(self, audio, sample_rate, strength, rng=None):
         rng = rng if rng is not None else np.random.default_rng()
         strength = np.float32(strength)
         cfg = self.config
-        audio = apply_dropout(audio, rng, strength, cfg.dropout_max_fraction)
-        audio = apply_bitcrush(audio, rng, strength, cfg.bitcrush_bit_depth_range)
-        audio = apply_saturation(audio, rng, strength, cfg.saturation_drive_range)
-        audio = apply_lowpass(
-            audio, rng, strength, sample_rate, cfg.lowpass_cutoff_hz_range
-        )
-        audio = apply_compression(
-            audio,
-            rng,
-            strength,
-            cfg.compression_threshold_db_range,
-            cfg.compression_ratio_range,
-        )
-        audio = apply_resample_artifact(audio, rng, strength, cfg.resample_factor_range)
-        audio = apply_glitch(
-            audio,
-            rng,
-            strength,
-            sample_rate,
-            cfg.glitch_max_events,
-            cfg.glitch_max_duration_seconds,
-        )
-        audio = apply_noise(audio, rng, strength, cfg.noise_snr_db_range)
+        snr_db = self.draw_noise_snr_db(rng)
+        reference_power = float(np.mean(audio**2, dtype=np.float64)) + 1e-12
+        if rolls(rng, cfg.dropout_probability):
+            audio = apply_dropout(
+                audio, rng, strength, sample_rate, cfg.dropout_max_seconds
+            )
+        if rolls(rng, cfg.bitcrush_probability):
+            audio = apply_bitcrush(audio, rng, strength, cfg.bitcrush_bit_depth_range)
+        if rolls(rng, cfg.saturation_probability):
+            audio = apply_saturation(audio, rng, strength, cfg.saturation_drive_range)
+        if rolls(rng, cfg.lowpass_probability):
+            audio = apply_lowpass(
+                audio, rng, strength, sample_rate, cfg.lowpass_cutoff_hz_range
+            )
+        if rolls(rng, cfg.compression_probability):
+            audio = apply_compression(
+                audio,
+                rng,
+                strength,
+                cfg.compression_threshold_db_range,
+                cfg.compression_ratio_range,
+            )
+        if rolls(rng, cfg.resample_probability):
+            audio = apply_resample_artifact(
+                audio, rng, strength, cfg.resample_factor_range
+            )
+        if rolls(rng, cfg.glitch_probability):
+            audio = apply_glitch(
+                audio,
+                rng,
+                strength,
+                sample_rate,
+                cfg.glitch_max_events,
+                cfg.glitch_max_duration_seconds,
+            )
+        audio = apply_noise(audio, rng, strength, snr_db, reference_power)
         return np.clip(audio, -1.0, 1.0).astype(np.float32)

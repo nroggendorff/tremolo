@@ -6,7 +6,6 @@ import datasets
 import numpy as np
 import soundfile as sf
 from scipy import signal
-import torch
 from torch.utils.data import get_worker_info
 
 
@@ -52,9 +51,7 @@ def find_metadata(path, config):
     return None
 
 
-def build_dataset(
-    config, sample_rate, audio_channels, alignment, degrade, noise_scheduler
-):
+def build_dataset(config, sample_rate, audio_channels, alignment, degrade):
     records = discover_flac_files(config)
     if not records:
         raise FileNotFoundError(f"No flac files found under {config.data_dir}")
@@ -70,7 +67,6 @@ def build_dataset(
         audio_channels,
         alignment,
         degrade,
-        noise_scheduler,
     )
 
 
@@ -128,7 +124,7 @@ def load_audio_efficient(
 
 
 def with_crop_transform(
-    dataset, config, sample_rate, audio_channels, alignment, degrade, noise_scheduler
+    dataset, config, sample_rate, audio_channels, alignment, degrade
 ):
     rngs = {}
 
@@ -141,7 +137,7 @@ def with_crop_transform(
 
     def transform(batch):
         rng = worker_rng()
-        clean, degraded, lengths, timesteps = [], [], [], []
+        clean, degraded, lengths, strengths = [], [], [], []
         for path in batch["audio"]:
             array, valid = load_audio_efficient(
                 path,
@@ -151,8 +147,7 @@ def with_crop_transform(
                 alignment,
                 rng,
             )
-            timestep = int(rng.integers(0, config.num_train_timesteps))
-            strength = float(noise_scheduler.strength(torch.tensor(timestep)))
+            strength = float(rng.uniform(*config.degradation_strength_range))
             damaged = np.zeros_like(array)
             for channel in range(array.shape[0]):
                 damaged[channel, :valid] = degrade(
@@ -161,12 +156,12 @@ def with_crop_transform(
             clean.append(tile_channels(array, audio_channels))
             degraded.append(tile_channels(damaged, audio_channels))
             lengths.append(valid)
-            timesteps.append(timestep)
+            strengths.append(strength)
         return {
             "clean": clean,
             "degraded": degraded,
             "length": lengths,
-            "timestep": timesteps,
+            "strength": strengths,
         }
 
     return dataset.with_transform(transform)

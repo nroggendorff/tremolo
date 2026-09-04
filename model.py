@@ -50,7 +50,7 @@ class LatentAudioDiffusionModel(torch.nn.Module):
         )
         down_block_types, up_block_types = build_block_types(len(block_out_channels))
         self.unet = UNet1DModel(
-            in_channels=latent_channels,
+            in_channels=latent_channels * 2 + 1,
             out_channels=latent_channels,
             extra_in_channels=block_out_channels[0],
             block_out_channels=block_out_channels,
@@ -89,9 +89,12 @@ class LatentAudioDiffusionModel(torch.nn.Module):
         scaled = latent.float() * self.model_config.latent_scale
         return self.vae.decode(scaled.to(self.vae.dtype)).sample
 
-    def forward(self, latent, timesteps):
-        latent = latent.to(self.unet.dtype)
-        return latent + self.unet(latent, timesteps).sample
+    def forward(self, latent, timesteps, conditioning, strengths):
+        strength_channel = strengths.to(latent.dtype)[:, None, None].expand(
+            -1, 1, latent.shape[-1]
+        )
+        stacked = torch.cat([latent, conditioning, strength_channel], dim=1)
+        return self.unet(stacked.to(self.unet.dtype), timesteps).sample
 
     def save_pretrained(self, save_directory, state_dict=None):
         os.makedirs(save_directory, exist_ok=True)
