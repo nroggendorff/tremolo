@@ -29,44 +29,36 @@ def save_audio(path, audio, sample_rate):
     sf.write(path, np.clip(audio, -1.0, 1.0).T, sample_rate)
 
 
-def make_degrade_fn(model, degrade, sample_rate, rng, device):
+def make_degrade_at(degrade, sample_rate, rng):
     base_state = rng.bit_generator.state
 
     def degrade_at(audio, strength):
         rng.bit_generator.state = base_state
-        degraded = np.stack(
-            [
-                np.stack(
-                    [
-                        degrade(channel, sample_rate, strength, rng)
-                        for channel in example
-                    ]
-                )
-                for example in audio
-            ]
+        return np.stack(
+            [degrade(channel, sample_rate, strength, rng) for channel in audio]
         )
-        return model.encode(torch.from_numpy(degraded).float().to(device))
 
-    def degrade_fn(latent_clean_estimate, strength_now, strength_prev):
-        audio = model.decode(latent_clean_estimate).float().cpu().numpy()
-        return degrade_at(audio, strength_now), degrade_at(audio, strength_prev)
+    return degrade_at
 
-    return degrade_fn
+
+def predict_clean(model, sample, timestep, device):
+    latent = model.encode(torch.from_numpy(sample).float().unsqueeze(0).to(device))
+    return model.decode(model(latent, timestep)).float().cpu().numpy()[0]
 
 
 def reconstruct(model, scheduler, degrade, audio, config, device):
-    latent = model.encode(torch.from_numpy(audio).unsqueeze(0).to(device))
-    degrade_fn = make_degrade_fn(
-        model,
-        degrade,
-        model.vae_sample_rate,
-        np.random.default_rng(config.seed),
-        device,
+    degrade_at = make_degrade_at(
+        degrade, model.vae_sample_rate, np.random.default_rng(config.seed)
     )
-
     timesteps = scheduler.sampling_timesteps(
         config.num_inference_steps, config.reconstruction_start_strength
     )
+
+    sample = audio
+    if config.degrade_input:
+        sample = degrade_at(audio, scheduler.strength(timesteps[:1]).item())
+    starting_sample = sample
+
     with torch.no_grad():
         for i in tqdm(range(len(timesteps)), desc="sampling"):
             timestep = timesteps[i : i + 1].to(device)
@@ -75,12 +67,10 @@ def reconstruct(model, scheduler, degrade, audio, config, device):
                 if i + 1 < len(timesteps)
                 else torch.zeros(1, dtype=torch.long)
             ).to(device)
-            prediction = model(latent, timestep)
-            latent = scheduler.step(
-                prediction, timestep, prev_timestep, latent, degrade_fn
-            )
+            estimate = predict_clean(model, sample, timestep, device)
+            sample = scheduler.step(estimate, prev_timestep, degrade_at)
 
-    return model.decode(latent).float().cpu().numpy()[0]
+    return estimate, starting_sample
 
 
 def main():
@@ -107,16 +97,24 @@ def main():
     if pad_amount:
         audio = np.pad(audio, ((0, 0), (0, pad_amount)), mode="constant")
 
-    reconstructed = reconstruct(model, scheduler, degrade, audio, config, device)
+    reconstructed, starting_sample = reconstruct(
+        model, scheduler, degrade, audio, config, device
+    )
 
-    if pad_amount:
-        reconstructed = reconstructed[..., :original_length]
+    reconstructed = reconstructed[..., :original_length]
+    starting_sample = starting_sample[..., :original_length]
 
     save_audio(
         os.path.join(config.test_output_dir, "reconstructed.wav"),
         reconstructed,
         model.vae_sample_rate,
     )
+    if config.degrade_input:
+        save_audio(
+            os.path.join(config.test_output_dir, "degraded.wav"),
+            starting_sample,
+            model.vae_sample_rate,
+        )
 
 
 if __name__ == "__main__":

@@ -19,13 +19,8 @@ class DegradationScheduler:
             fraction = 1.0 - torch.cos(fraction * (math.pi / 2))
         return fraction * self.max_strength
 
-    def step(self, predicted_clean, timestep, prev_timestep, sample, degrade_fn):
-        strength_now = self.strength(timestep).item()
-        strength_prev = self.strength(prev_timestep).item()
-        degraded_now, degraded_prev = degrade_fn(
-            predicted_clean, strength_now, strength_prev
-        )
-        return sample - degraded_now + degraded_prev
+    def step(self, predicted_clean, prev_timestep, degrade_at):
+        return degrade_at(predicted_clean, self.strength(prev_timestep).item())
 
 
 def build_noise_scheduler(config):

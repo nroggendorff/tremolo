@@ -79,9 +79,10 @@ class Config:
     test_input_path: str = "test.flac"
     test_output_dir: str = "test_outputs"
     test_checkpoint_name: str = "final"
-    num_inference_steps: int = 80
+    num_inference_steps: int = 1
 
     reconstruction_start_strength: float = 1.0
+    degrade_input: bool = True
 
     degradation: DegradationConfig = dataclasses.field(
         default_factory=DegradationConfig
