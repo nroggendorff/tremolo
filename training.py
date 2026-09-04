@@ -139,23 +139,11 @@ class Trainer:
                 break
         self.save("final")
 
-    def sample_conditioning(self, degraded_latent, strengths):
-        keep = (
-            torch.rand(degraded_latent.shape[0], device=self.device)
-            >= self.config.conditioning_dropout
-        )
-        conditioning = degraded_latent * keep[:, None, None]
-        strengths = torch.where(keep, strengths, torch.full_like(strengths, -1.0))
-        return conditioning, strengths
-
     def training_step(self, batch):
         clean = batch["clean"].to(self.device, non_blocking=True)
-        degraded = batch["degraded"].to(self.device, non_blocking=True)
         lengths = batch["lengths"]
-        strengths = batch["strengths"].to(self.device, non_blocking=True)
 
-        latents = self.model.encode(torch.cat([clean, degraded]))
-        clean_latent, degraded_latent = latents.chunk(2)
+        clean_latent = self.model.encode(clean)
         mask = latent_mask(
             lengths, self.model.hop_length, clean_latent.shape[-1], self.device
         )
@@ -169,12 +157,11 @@ class Trainer:
         noise = torch.randn_like(clean_latent)
         noisy_latent = self.scheduler.add_noise(clean_latent, noise, timesteps)
         target = self.scheduler.velocity(clean_latent, noise, timesteps)
-        conditioning, strengths = self.sample_conditioning(degraded_latent, strengths)
 
         with torch.autocast(
             device_type=self.device.type, dtype=self.amp_dtype, enabled=self.use_amp
         ):
-            prediction = self.model(noisy_latent, timesteps, conditioning, strengths)
+            prediction = self.model(noisy_latent, timesteps)
             squared_error = (prediction.float() - target) ** 2 * mask
             loss = squared_error.sum() / (
                 mask.sum()

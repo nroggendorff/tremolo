@@ -51,7 +51,7 @@ def find_metadata(path, config):
     return None
 
 
-def build_dataset(config, sample_rate, audio_channels, alignment, degrade):
+def build_dataset(config, sample_rate, audio_channels, alignment):
     records = discover_flac_files(config)
     if not records:
         raise FileNotFoundError(f"No flac files found under {config.data_dir}")
@@ -66,7 +66,6 @@ def build_dataset(config, sample_rate, audio_channels, alignment, degrade):
         sample_rate,
         audio_channels,
         alignment,
-        degrade,
     )
 
 
@@ -123,9 +122,7 @@ def load_audio_efficient(
     return array.astype(np.float32), valid_length
 
 
-def with_crop_transform(
-    dataset, config, sample_rate, audio_channels, alignment, degrade
-):
+def with_crop_transform(dataset, config, sample_rate, audio_channels, alignment):
     rngs = {}
 
     def worker_rng():
@@ -137,7 +134,7 @@ def with_crop_transform(
 
     def transform(batch):
         rng = worker_rng()
-        clean, degraded, lengths, strengths = [], [], [], []
+        clean, lengths = [], []
         for path in batch["audio"]:
             array, valid = load_audio_efficient(
                 path,
@@ -147,21 +144,8 @@ def with_crop_transform(
                 alignment,
                 rng,
             )
-            strength = float(rng.uniform(*config.degradation_strength_range))
-            damaged = np.zeros_like(array)
-            for channel in range(array.shape[0]):
-                damaged[channel, :valid] = degrade(
-                    array[channel, :valid], sample_rate, strength, rng
-                )
             clean.append(tile_channels(array, audio_channels))
-            degraded.append(tile_channels(damaged, audio_channels))
             lengths.append(valid)
-            strengths.append(strength)
-        return {
-            "clean": clean,
-            "degraded": degraded,
-            "length": lengths,
-            "strength": strengths,
-        }
+        return {"clean": clean, "length": lengths}
 
     return dataset.with_transform(transform)

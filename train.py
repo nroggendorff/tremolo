@@ -1,4 +1,3 @@
-from augmentations import DegradationPipeline
 from config import Config
 from dataset import build_dataset
 from model import build_model
@@ -13,7 +12,6 @@ def main():
         model.vae_sample_rate,
         model.vae_audio_channels,
         model.audio_alignment,
-        DegradationPipeline(config.degradation),
     )
     Trainer(model, dataset, config).train()
 

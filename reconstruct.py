@@ -33,19 +33,6 @@ def degrade_channels(degrade, audio, sample_rate, strength, rng):
     return np.stack([degrade(channel, sample_rate, strength, rng) for channel in audio])
 
 
-def predict_velocity(model, sample, timestep, conditioning, strengths, guidance_scale):
-    if guidance_scale == 1.0:
-        return model(sample, timestep, conditioning, strengths)
-    prediction = model(
-        torch.cat([sample, sample]),
-        torch.cat([timestep, timestep]),
-        torch.cat([conditioning, torch.zeros_like(conditioning)]),
-        torch.cat([strengths, torch.full_like(strengths, -1.0)]),
-    )
-    conditional, unconditional = prediction.chunk(2)
-    return unconditional + guidance_scale * (conditional - unconditional)
-
-
 def reconstruct(model, scheduler, degrade, audio, config, device):
     strength = config.test_degradation_strength if config.degrade_input else 0.0
     starting_sample = (
@@ -64,23 +51,19 @@ def reconstruct(model, scheduler, degrade, audio, config, device):
     timesteps = scheduler.sampling_timesteps(
         config.num_inference_steps, config.sampler_start_ratio
     )
-    strengths = torch.full((1,), strength, device=device)
-
     with torch.no_grad():
-        conditioning = model.encode(
+        latent = model.encode(
             torch.from_numpy(starting_sample).float().unsqueeze(0).to(device)
         )
         alpha, sigma = scheduler.alpha_sigma(timesteps[:1].to(device))
-        sample = alpha.to(device) * conditioning + sigma.to(device) * torch.randn(
-            conditioning.shape, generator=generator, device=device
+        sample = alpha.to(device) * latent + sigma.to(device) * torch.randn(
+            latent.shape, generator=generator, device=device
         )
 
         for i in tqdm(range(len(timesteps) - 1), desc="sampling"):
             timestep = timesteps[i : i + 1].to(device)
             prev_timestep = timesteps[i + 1 : i + 2].to(device)
-            velocity = predict_velocity(
-                model, sample, timestep, conditioning, strengths, config.guidance_scale
-            )
+            velocity = model(sample, timestep)
             sample = scheduler.step(
                 sample,
                 velocity.float(),

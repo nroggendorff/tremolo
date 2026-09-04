@@ -5,7 +5,7 @@ import os
 
 @dataclasses.dataclass
 class DegradationConfig:
-    noise_snr_db_range: tuple = (-28.0, 2.0)
+    noise_snr_db_range: tuple = (-16.0, 2.0)
 
     dropout_max_seconds: float = 0.05
     dropout_probability: float = 0.25
@@ -52,7 +52,7 @@ class Config:
     vae_pretrained_repo: str = "nroggendorff/blech"
     vae_pretrained_subfolder: str = ""
 
-    vae_dtype: str = "bf16"
+    vae_dtype: str = "fp32"
 
     vae_slicing: bool = False
 
@@ -61,9 +61,6 @@ class Config:
 
     num_train_timesteps: int = 1000
     diffusion_schedule: str = "cosine"
-
-    degradation_strength_range: tuple = (0.4, 1.0)
-    conditioning_dropout: float = 0.1
 
     unet_base_channels: int = 192
     unet_channel_multipliers: tuple = (1, 2)
@@ -95,14 +92,13 @@ class Config:
     test_output_dir: str = "test_outputs"
     test_checkpoint_name: str = "final"
 
-    num_inference_steps: int = 50
-    sampler_start_ratio: float = 1.0
-    sampler_eta: float = 1.0
-    guidance_scale: float = 1.0
+    num_inference_steps: int = 8
+    sampler_start_ratio: float = 0.5
+    sampler_eta: float = 0.0
 
     degrade_input: bool = True
-    test_degradation_strength: float = 0.7
-    test_noise_snr_db: float = -23.0
+    test_degradation_strength: float = 0.4
+    test_noise_snr_db: float = -8.0
 
     degradation: DegradationConfig = dataclasses.field(
         default_factory=DegradationConfig
