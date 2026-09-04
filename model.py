@@ -11,8 +11,9 @@ import vae_model
 
 @dataclasses.dataclass
 class ModelConfig:
-    base_channels: int = 128
-    channel_multipliers: tuple = (1, 2, 4)
+    base_channels: int = 192
+    channel_multipliers: tuple = (1, 2)
+    latent_scale: float = 1.0
 
 
 def build_block_types(num_levels):
@@ -25,6 +26,14 @@ def build_block_types(num_levels):
         ["AttnUpBlock1D"] + ["UpBlock1D"] * max(num_levels - 2, 0) + ["UpBlock1DNoSkip"]
     )
     return tuple(down[:num_levels]), tuple(up[:num_levels])
+
+
+def zero_init_output(unet):
+    block = unet.up_blocks[-1].resnets[-1]
+    torch.nn.init.zeros_(block.conv_2.weight)
+    torch.nn.init.zeros_(block.conv_2.bias)
+    if block.has_conv_skip:
+        torch.nn.init.zeros_(block.conv_skip.weight)
 
 
 DTYPES = {"fp16": torch.float16, "bf16": torch.bfloat16, "fp32": torch.float32}
@@ -52,6 +61,7 @@ class LatentAudioDiffusionModel(torch.nn.Module):
             use_timestep_embedding=False,
             flip_sin_to_cos=True,
         )
+        zero_init_output(self.unet)
 
     @property
     def hop_length(self):
@@ -71,19 +81,23 @@ class LatentAudioDiffusionModel(torch.nn.Module):
 
     @torch.no_grad()
     def encode(self, audio):
-        return self.vae.encode(audio.to(self.vae.dtype)).latent_dist.mode()
+        latent = self.vae.encode(audio.to(self.vae.dtype)).latent_dist.mode()
+        return latent.float() / self.model_config.latent_scale
 
     @torch.no_grad()
     def decode(self, latent):
-        return self.vae.decode(latent.to(self.vae.dtype)).sample
+        scaled = latent.float() * self.model_config.latent_scale
+        return self.vae.decode(scaled.to(self.vae.dtype)).sample
 
     def forward(self, latent, timesteps):
-        return self.unet(latent.to(self.unet.dtype), timesteps).sample
+        latent = latent.to(self.unet.dtype)
+        return latent + self.unet(latent, timesteps).sample
 
-    def save_pretrained(self, save_directory):
+    def save_pretrained(self, save_directory, state_dict=None):
         os.makedirs(save_directory, exist_ok=True)
         safetensors.torch.save_file(
-            self.unet.state_dict(), os.path.join(save_directory, "unet.safetensors")
+            self.unet.state_dict() if state_dict is None else state_dict,
+            os.path.join(save_directory, "unet.safetensors"),
         )
         open(os.path.join(save_directory, "model_config.json"), "w").write(
             json.dumps(dataclasses.asdict(self.model_config))

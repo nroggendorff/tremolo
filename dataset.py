@@ -61,7 +61,7 @@ def build_dataset(
     records = [
         {**record, "metadata": json.dumps(find_metadata(record["audio"], config) or {})}
         for record in records
-    ]
+    ] * max(config.crops_per_file, 1)
 
     return with_crop_transform(
         datasets.Dataset.from_list(records),

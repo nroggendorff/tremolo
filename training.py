@@ -1,3 +1,4 @@
+import math
 import os
 
 import torch
@@ -12,21 +13,68 @@ def latent_mask(lengths, hop_length, max_latent_length, device):
     return (arange[None, :] < valid_lengths.to(device)[:, None]).float()[:, None, :]
 
 
+def build_lr_lambda(config):
+    warmup = max(config.lr_warmup_steps, 1)
+    decay_steps = max(config.max_train_steps - warmup, 1)
+
+    def lr_lambda(step):
+        if step < warmup:
+            return (step + 1) / warmup
+        if config.lr_schedule != "cosine" or config.max_train_steps <= 0:
+            return 1.0
+        progress = min((step - warmup) / decay_steps, 1.0)
+        cosine = 0.5 * (1.0 + math.cos(math.pi * progress))
+        return config.lr_min_ratio + (1.0 - config.lr_min_ratio) * cosine
+
+    return lr_lambda
+
+
+class ExponentialMovingAverage:
+    def __init__(self, module, decay):
+        self.decay = decay
+        self.shadow = {
+            name: tensor.detach().clone().float()
+            for name, tensor in module.state_dict().items()
+        }
+
+    @torch.no_grad()
+    def update(self, module, step):
+        decay = min(self.decay, (1.0 + step) / (10.0 + step))
+        for name, tensor in module.state_dict().items():
+            if tensor.is_floating_point():
+                self.shadow[name].lerp_(tensor.detach().float(), 1.0 - decay)
+            else:
+                self.shadow[name].copy_(tensor)
+
+    def state_dict(self, module):
+        reference = module.state_dict()
+        return {
+            name: tensor.to(reference[name].dtype).cpu()
+            for name, tensor in self.shadow.items()
+        }
+
+
 class Trainer:
     def __init__(self, model, dataset, config):
         self.model = model
         self.config = config
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        if self.device.type == "cuda":
+            torch.backends.cuda.matmul.allow_tf32 = True
+            torch.backends.cudnn.allow_tf32 = True
+            torch.backends.cudnn.benchmark = True
         self.model.to(self.device)
         self.dataloader = build_dataloader(dataset, config)
+        self.calibrate_latent_scale()
         self.optimizer = torch.optim.AdamW(
             self.model.unet.parameters(),
             lr=config.learning_rate,
+            betas=(config.adam_beta1, config.adam_beta2),
             weight_decay=config.weight_decay,
+            fused=self.device.type == "cuda",
         )
         self.lr_schedule = torch.optim.lr_scheduler.LambdaLR(
-            self.optimizer,
-            lambda step: min((step + 1) / max(config.lr_warmup_steps, 1), 1.0),
+            self.optimizer, build_lr_lambda(config)
         )
         self.amp_dtype = {"fp16": torch.float16, "bf16": torch.bfloat16}.get(
             config.mixed_precision
@@ -36,9 +84,32 @@ class Trainer:
             device=self.device.type,
             enabled=self.use_amp and self.amp_dtype == torch.float16,
         )
+        self.ema = ExponentialMovingAverage(self.model.unet, config.ema_decay)
+        if config.compile_unet and self.device.type == "cuda":
+            self.model.unet.compile()
 
         self.global_step = 0
         self.micro_step = 0
+
+    @torch.no_grad()
+    def calibrate_latent_scale(self):
+        if self.config.latent_scale_batches <= 0:
+            return
+        total, count = 0.0, 0
+        for index, batch in enumerate(self.dataloader):
+            if index >= self.config.latent_scale_batches:
+                break
+            latent = self.model.encode(batch["clean"].to(self.device))
+            total += latent.double().pow(2).sum().item()
+            count += latent.numel()
+        self.model.model_config.latent_scale = math.sqrt(total / max(count, 1))
+        print(f"latent_scale={self.model.model_config.latent_scale:.4f}")
+
+    def save(self, name):
+        self.model.save_pretrained(
+            os.path.join(self.config.output_dir, name),
+            self.ema.state_dict(self.model.unet),
+        )
 
     def train(self):
         os.makedirs(self.config.output_dir, exist_ok=True)
@@ -56,19 +127,15 @@ class Trainer:
                     self.global_step += 1
                     progress.update(1)
                     progress.set_postfix(
-                        loss=loss, lr=self.lr_schedule.get_last_lr()[0]
+                        loss=loss.item(), lr=self.lr_schedule.get_last_lr()[0]
                     )
                     if self.global_step % self.config.save_every_n_steps == 0:
-                        self.model.save_pretrained(
-                            os.path.join(
-                                self.config.output_dir, f"checkpoint-{self.global_step}"
-                            )
-                        )
+                        self.save(f"checkpoint-{self.global_step}")
                 if self.global_step >= total_updates:
                     break
             if self.global_step >= total_updates:
                 break
-        self.model.save_pretrained(os.path.join(self.config.output_dir, "final"))
+        self.save("final")
 
     def training_step(self, batch):
         clean = batch["clean"].to(self.device, non_blocking=True)
@@ -76,8 +143,8 @@ class Trainer:
         lengths = batch["lengths"]
         timesteps = batch["timesteps"].to(self.device, non_blocking=True)
 
-        clean_latent = self.model.encode(clean)
-        degraded_latent = self.model.encode(degraded)
+        latents = self.model.encode(torch.cat([clean, degraded]))
+        clean_latent, degraded_latent = latents.chunk(2)
         mask = latent_mask(
             lengths, self.model.hop_length, clean_latent.shape[-1], self.device
         )
@@ -86,7 +153,7 @@ class Trainer:
             device_type=self.device.type, dtype=self.amp_dtype, enabled=self.use_amp
         ):
             prediction = self.model(degraded_latent, timesteps)
-            squared_error = (prediction - clean_latent.float()) ** 2 * mask
+            squared_error = (prediction.float() - clean_latent) ** 2 * mask
             loss = squared_error.sum() / (
                 mask.sum()
                 * prediction.shape[1]
@@ -103,4 +170,5 @@ class Trainer:
             self.scaler.update()
             self.lr_schedule.step()
             self.optimizer.zero_grad(set_to_none=True)
-        return loss.item() * self.config.gradient_accumulation_steps
+            self.ema.update(self.model.unet, self.global_step)
+        return loss.detach() * self.config.gradient_accumulation_steps

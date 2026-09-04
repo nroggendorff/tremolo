@@ -42,26 +42,35 @@ class Config:
 
     vae_slicing: bool = False
 
-    max_clip_seconds: float = 10.0
+    max_clip_seconds: float = 5.0
+    crops_per_file: int = 16
 
     num_train_timesteps: int = 1000
     degradation_schedule: str = "linear"
 
     max_degradation_strength: float = 0.7
 
-    unet_base_channels: int = 128
-    unet_channel_multipliers: tuple = (1, 2, 4)
+    unet_base_channels: int = 192
+    unet_channel_multipliers: tuple = (1, 2)
 
-    batch_size: int = 4
-    num_workers: int = 4
-    learning_rate: float = 1e-4
+    batch_size: int = 8
+    num_workers: int = 8
+    prefetch_factor: int = 2
+    learning_rate: float = 3e-4
     weight_decay: float = 0.01
-    lr_warmup_steps: int = 1000
+    adam_beta1: float = 0.9
+    adam_beta2: float = 0.99
+    lr_warmup_steps: int = 500
+    lr_schedule: str = "cosine"
+    lr_min_ratio: float = 0.05
     max_grad_norm: float = 1.0
     num_epochs: int = 100000
-    max_train_steps: int = 100000
-    gradient_accumulation_steps: int = 4
-    mixed_precision: str = "fp16"
+    max_train_steps: int = 20000
+    gradient_accumulation_steps: int = 1
+    mixed_precision: str = "bf16"
+    ema_decay: float = 0.999
+    latent_scale_batches: int = 8
+    compile_unet: bool = True
 
     seed: int = 42
     output_dir: str = os.environ.get("OUTPUT_DIR", "/app/outputs")

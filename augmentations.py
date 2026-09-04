@@ -2,6 +2,10 @@ import numpy as np
 from scipy import signal
 
 
+def blend(audio, effect, strength):
+    return (audio + (effect - audio) * strength).astype(np.float32)
+
+
 def apply_dropout(audio, rng, strength, max_fraction):
     max_length = max(int(max_fraction * len(audio)), 1)
     start = rng.integers(0, max(len(audio) - max_length, 1))
@@ -14,51 +18,46 @@ def apply_dropout(audio, rng, strength, max_fraction):
 
 
 def apply_bitcrush(audio, rng, strength, bit_depth_range):
-    levels = 2 ** rng.uniform(*bit_depth_range)
-    crushed = np.round(audio * levels) / levels
-    return audio * (1.0 - strength) + crushed * strength
+    levels = np.float32(2 ** rng.uniform(*bit_depth_range))
+    return blend(audio, np.round(audio * levels) / levels, strength)
 
 
 def apply_saturation(audio, rng, strength, drive_range):
-    drive = rng.uniform(*drive_range)
-    saturated = np.tanh(audio * drive) / np.tanh(drive)
-    return audio * (1.0 - strength) + saturated * strength
+    drive = np.float32(rng.uniform(*drive_range))
+    return blend(audio, np.tanh(audio * drive) / np.tanh(drive), strength)
 
 
 def apply_noise(audio, rng, strength, snr_db_range):
     snr_db = rng.uniform(*snr_db_range)
-    signal_power = np.mean(audio**2) + 1e-12
-    noise_power = signal_power / (10 ** (snr_db / 10))
-    return audio + rng.normal(0.0, np.sqrt(noise_power), size=audio.shape) * strength
+    signal_power = float(np.mean(audio**2, dtype=np.float64)) + 1e-12
+    amplitude = np.float32(np.sqrt(signal_power / 10 ** (snr_db / 10)) * strength)
+    return audio + rng.standard_normal(audio.shape, dtype=np.float32) * amplitude
 
 
 def apply_lowpass(audio, rng, strength, sample_rate, cutoff_hz_range):
     cutoff = min(rng.uniform(*cutoff_hz_range), sample_rate / 2 - 1)
     sos = signal.butter(4, cutoff, btype="low", fs=sample_rate, output="sos")
-    filtered = signal.sosfiltfilt(sos, audio).astype(np.float32)
-    return audio * (1.0 - strength) + filtered * strength
+    return blend(audio, signal.sosfilt(sos.astype(np.float32), audio), strength)
 
 
 def apply_compression(audio, rng, strength, threshold_db_range, ratio_range):
-    threshold_db = rng.uniform(*threshold_db_range)
-    ratio = rng.uniform(*ratio_range)
-    magnitude = np.abs(audio) + 1e-12
-    audio_db = 20 * np.log10(magnitude)
-    over = audio_db > threshold_db
-    compressed_db = np.where(
-        over, threshold_db + (audio_db - threshold_db) / ratio, audio_db
+    threshold = np.float32(10 ** (rng.uniform(*threshold_db_range) / 20))
+    inverse_ratio = np.float32(1.0 / rng.uniform(*ratio_range))
+    magnitude = np.abs(audio)
+    over = magnitude > threshold
+    compressed = audio.copy()
+    compressed[over] = (
+        np.sign(audio[over])
+        * threshold
+        * (magnitude[over] / threshold) ** inverse_ratio
     )
-    compressed = np.sign(audio) * (10 ** (compressed_db / 20))
-    return (audio * (1.0 - strength) + compressed * strength).astype(np.float32)
+    return blend(audio, compressed, strength)
 
 
 def apply_resample_artifact(audio, rng, strength, factor_range):
-    factor = rng.uniform(*factor_range)
-    target_length = max(int(len(audio) * factor), 8)
-    resampled = signal.resample(
-        signal.resample(audio, target_length), len(audio)
-    ).astype(np.float32)
-    return audio * (1.0 - strength) + resampled * strength
+    down = max(int(round(1.0 / rng.uniform(*factor_range))), 2)
+    resampled = signal.resample_poly(signal.resample_poly(audio, 1, down), down, 1)
+    return blend(audio, resampled[: len(audio)].astype(np.float32), strength)
 
 
 def apply_glitch(audio, rng, strength, sample_rate, max_events, max_duration_seconds):
@@ -82,6 +81,7 @@ class DegradationPipeline:
 
     def __call__(self, audio, sample_rate, strength, rng=None):
         rng = rng if rng is not None else np.random.default_rng()
+        strength = np.float32(strength)
         cfg = self.config
         audio = apply_dropout(audio, rng, strength, cfg.dropout_max_fraction)
         audio = apply_bitcrush(audio, rng, strength, cfg.bitcrush_bit_depth_range)

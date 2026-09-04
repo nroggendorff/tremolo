@@ -24,13 +24,15 @@ def collate_clean_batch(batch):
 
 
 def build_dataloader(dataset, config, collate_fn=collate_clean_batch):
+    workers = config.num_workers
     return DataLoader(
         dataset,
         batch_size=config.batch_size,
         shuffle=True,
-        num_workers=config.num_workers,
+        num_workers=workers,
         collate_fn=collate_fn,
         drop_last=True,
         pin_memory=True,
-        persistent_workers=config.num_workers > 0,
+        persistent_workers=workers > 0,
+        **({"prefetch_factor": config.prefetch_factor} if workers > 0 else {}),
     )
