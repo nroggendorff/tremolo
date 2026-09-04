@@ -7,3 +7,6 @@ Dockerfile
 LICENSE
 pyproject.toml
 README.md
+TheSpheresDataset-Multichannel/
+outputs/
+test_outputs/

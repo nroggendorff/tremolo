@@ -14,7 +14,6 @@ RUN pip install --no-cache-dir --break-system-packages \
     tqdm==4.68.3 \
     accelerate
 
-COPY TheSpheresDataset-Multichannel TheSpheresDataset-Multichannel
-COPY --exclude=TheSpheresDataset-Multichannel . .
+COPY . .
 
 CMD ["python", "train.py"]
