@@ -30,6 +30,34 @@ def build_lr_lambda(config):
     return lr_lambda
 
 
+class TimestepLossBuckets:
+    def __init__(self, num_train_timesteps, num_buckets, device):
+        self.num_buckets = max(num_buckets, 1)
+        self.width = max(num_train_timesteps / self.num_buckets, 1.0)
+        self.device = device
+        self.reset()
+
+    def reset(self):
+        self.total = torch.zeros(
+            self.num_buckets, dtype=torch.float64, device=self.device
+        )
+        self.count = torch.zeros(
+            self.num_buckets, dtype=torch.float64, device=self.device
+        )
+
+    @torch.no_grad()
+    def update(self, timesteps, losses):
+        index = (timesteps.float() / self.width).long().clamp(max=self.num_buckets - 1)
+        self.total.index_add_(0, index, losses.detach().double())
+        self.count.index_add_(0, index, torch.ones_like(index, dtype=torch.float64))
+
+    def summary(self):
+        mean = (self.total / self.count.clamp(min=1.0)).tolist()
+        return " ".join(
+            f"{int(i * self.width)}:{value:.3f}" for i, value in enumerate(mean)
+        )
+
+
 class ExponentialMovingAverage:
     def __init__(self, module, decay):
         self.decay = decay
@@ -87,6 +115,9 @@ class Trainer:
             enabled=self.use_amp and self.amp_dtype == torch.float16,
         )
         self.ema = ExponentialMovingAverage(self.model.unet, config.ema_decay)
+        self.loss_buckets = TimestepLossBuckets(
+            config.num_train_timesteps, config.loss_log_buckets, self.device
+        )
         if config.compile_unet and self.device.type == "cuda":
             self.model.unet.compile()
 
@@ -133,10 +164,20 @@ class Trainer:
                     )
                     if self.global_step % self.config.save_every_n_steps == 0:
                         self.save(f"checkpoint-{self.global_step}")
+                    if (
+                        self.config.loss_log_every_n_steps > 0
+                        and self.global_step % self.config.loss_log_every_n_steps == 0
+                    ):
+                        progress.write(
+                            f"step {self.global_step} v-loss by timestep "
+                            f"{self.loss_buckets.summary()}"
+                        )
+                        self.loss_buckets.reset()
                 if self.global_step >= total_updates:
                     break
             if self.global_step >= total_updates:
                 break
+        progress.close()
         self.save("final")
 
     def training_step(self, batch):
@@ -163,10 +204,12 @@ class Trainer:
         ):
             prediction = self.model(noisy_latent, timesteps)
             squared_error = (prediction.float() - target) ** 2 * mask
+            valid_elements = mask.sum(dim=(1, 2)) * prediction.shape[1]
+            self.loss_buckets.update(
+                timesteps, squared_error.sum(dim=(1, 2)) / valid_elements
+            )
             loss = squared_error.sum() / (
-                mask.sum()
-                * prediction.shape[1]
-                * self.config.gradient_accumulation_steps
+                valid_elements.sum() * self.config.gradient_accumulation_steps
             )
         self.scaler.scale(loss).backward()
         self.micro_step += 1

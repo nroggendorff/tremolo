@@ -1,5 +1,4 @@
 import glob
-import json
 import os
 
 import datasets
@@ -21,7 +20,7 @@ def discover_flac_files(config):
     )
 
     return [
-        {"audio": path, "composer": composer, "section": section}
+        {"audio": path}
         for composer in composers
         for section in (
             config.sections
@@ -37,28 +36,11 @@ def discover_flac_files(config):
     ]
 
 
-def find_metadata(path, config):
-    sidecar = os.path.splitext(path)[0] + ".json"
-    if os.path.exists(sidecar):
-        return json.loads(open(sidecar).read())
-    top_level = os.path.join(
-        config.data_dir,
-        config.dataset_dir_name,
-        os.path.splitext(os.path.basename(path))[0] + ".json",
-    )
-    if os.path.exists(top_level):
-        return json.loads(open(top_level).read())
-    return None
-
-
 def build_dataset(config, sample_rate, audio_channels, alignment):
     records = discover_flac_files(config)
     if not records:
         raise FileNotFoundError(f"No flac files found under {config.data_dir}")
-    records = [
-        {**record, "metadata": json.dumps(find_metadata(record["audio"], config) or {})}
-        for record in records
-    ] * max(config.crops_per_file, 1)
+    records = records * max(config.crops_per_file, 1)
 
     return with_crop_transform(
         datasets.Dataset.from_list(records),

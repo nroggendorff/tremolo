@@ -21,5 +21,7 @@ def load_vae(config, dtype):
     if config.vae_slicing:
         vae.enable_slicing()
 
-    vae.enable_tiling()
+    if config.vae_tiling:
+        vae.enable_tiling()
+
     return vae.to(dtype)

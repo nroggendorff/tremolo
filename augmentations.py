@@ -12,11 +12,11 @@ def rolls(rng, probability):
 
 def apply_dropout(audio, rng, strength, sample_rate, max_seconds):
     length = int(max_seconds * sample_rate * strength)
-    if length <= 0 or length >= len(audio):
+    if length <= 0 or length >= audio.shape[-1]:
         return audio
-    start = rng.integers(0, len(audio) - length)
+    start = rng.integers(0, audio.shape[-1] - length)
     audio = audio.copy()
-    audio[start : start + length] = 0.0
+    audio[..., start : start + length] = 0.0
     return audio
 
 
@@ -40,7 +40,8 @@ def apply_noise(audio, rng, strength, snr_db, reference_power):
 def apply_lowpass(audio, rng, strength, sample_rate, cutoff_hz_range):
     cutoff = min(rng.uniform(*cutoff_hz_range), sample_rate / 2 - 1)
     sos = signal.butter(4, cutoff, btype="low", fs=sample_rate, output="sos")
-    return blend(audio, signal.sosfilt(sos.astype(np.float32), audio), strength)
+    filtered = signal.sosfilt(sos.astype(np.float32), audio, axis=-1)
+    return blend(audio, filtered, strength)
 
 
 def apply_compression(audio, rng, strength, threshold_db_range, ratio_range):
@@ -59,40 +60,39 @@ def apply_compression(audio, rng, strength, threshold_db_range, ratio_range):
 
 def apply_resample_artifact(audio, rng, strength, factor_range):
     down = max(int(round(1.0 / rng.uniform(*factor_range))), 2)
-    resampled = signal.resample_poly(signal.resample_poly(audio, 1, down), down, 1)
-    return blend(audio, resampled[: len(audio)].astype(np.float32), strength)
+    decimated = signal.resample_poly(audio, 1, down, axis=-1)
+    resampled = signal.resample_poly(decimated, down, 1, axis=-1)
+    trimmed = resampled[..., : audio.shape[-1]].astype(np.float32)
+    return blend(audio, trimmed, strength)
 
 
 def apply_glitch(audio, rng, strength, sample_rate, max_events, max_duration_seconds):
     audio = audio.copy()
+    total = audio.shape[-1]
     for _ in range(int(round(max_events * strength))):
         duration = int(rng.uniform(0.0, max_duration_seconds) * sample_rate)
-        if duration <= 0 or duration >= len(audio):
+        if duration <= 0 or duration >= total:
             continue
-        start = rng.integers(0, len(audio) - duration)
+        start = rng.integers(0, total - duration)
         if rng.random() < 0.5:
-            audio[start : start + duration] = 0.0
+            audio[..., start : start + duration] = 0.0
         else:
-            source = rng.integers(0, len(audio) - duration)
-            audio[start : start + duration] = audio[source : source + duration]
+            source = rng.integers(0, total - duration)
+            audio[..., start : start + duration] = audio[
+                ..., source : source + duration
+            ].copy()
     return audio
 
 
 class DegradationPipeline:
-    def __init__(self, config, noise_snr_db=None):
+    def __init__(self, config, noise_snr_db):
         self.config = config
         self.noise_snr_db = noise_snr_db
-
-    def draw_noise_snr_db(self, rng):
-        if self.noise_snr_db is not None:
-            return self.noise_snr_db
-        return rng.uniform(*self.config.noise_snr_db_range)
 
     def __call__(self, audio, sample_rate, strength, rng=None):
         rng = rng if rng is not None else np.random.default_rng()
         strength = np.float32(strength)
         cfg = self.config
-        snr_db = self.draw_noise_snr_db(rng)
         reference_power = float(np.mean(audio**2, dtype=np.float64)) + 1e-12
         if rolls(rng, cfg.dropout_probability):
             audio = apply_dropout(
@@ -127,5 +127,5 @@ class DegradationPipeline:
                 cfg.glitch_max_events,
                 cfg.glitch_max_duration_seconds,
             )
-        audio = apply_noise(audio, rng, strength, snr_db, reference_power)
+        audio = apply_noise(audio, rng, strength, self.noise_snr_db, reference_power)
         return np.clip(audio, -1.0, 1.0).astype(np.float32)
